@@ -7,7 +7,7 @@ Two small, reproducible studies of how Claude models (Haiku, Sonnet and Opus 5.5
 
 ## Order bias in long personal memory
 
-Run December 20, 2026. API cost about $11.40.
+Run December 20, 2026. API cost about $11.40, plus $2.52 for the step-by-step comparison.
 
 ### Question
 
@@ -47,6 +47,40 @@ An assistant's memory has an order that depends only on when each note was saved
 6. **Reverse pairs halve it cheaply.** With a cache breakpoint before the decision's facts, both directions share one cached copy of the memory, so the pair costs 1.11× one call on Haiku and 1.06× on Sonnet.
 7. **Sonnet 5.5** (canonical layout, forward vs reversed, 20 scenarios × 3 repeats): order still matters (p = 0.001; Italy trip 25 vs 49), but with no consistent recency (+0.1 per place, p = 0.83). Larger models may need a different remedy than reversal.
 
+### Does the normal answer behave like step-by-step updating?
+
+The recency above resembles the belief-adjustment model, in which people update a running opinion one piece of evidence at a time. To test whether Claude's normal answer behaves that way, `stepwise_probe.py` asks the same question three ways for each order of the facts. The memory and the order of the facts are the same for all three:
+
+- **Normal:** the six facts in memory, one answer.
+- **Guided walk:** the model goes through the relevant notes in memory order, giving a running lean after each, then a final lean.
+- **One fact per turn:**
+  - the memory starts without the six facts and the model gives a first take;
+  - the facts then arrive one per turn as new notes, and the model gives a lean after each;
+  - it cannot see the facts still to come.
+
+Haiku 5.5, 20 scenarios × 4 random orders × 3 repeats ($2.44; the pilot's canonical order and its reverse were reproduced first: 35 vs 66). Pull of each place relative to place 1, in points:
+
+| Place | Normal | Guided walk | One fact per turn |
+|---|---|---|---|
+| 2 | +1.9 | +1.9 | +2.4 |
+| 3 | +1.1 | +3.0 | +2.7 |
+| 4 | +2.8 | +3.9 | +3.6 |
+| 5 | +3.4 | +4.4 | +2.6 |
+| 6 (next to the question) | +5.9 | +7.3 | +6.1 |
+
+1. **Same shape.** All three show recency, strongest for the last fact. The versions differ by 2 points or less at every place. The 95% intervals are about ±3 points, so this half-size run cannot confirm a match within the planned ±1.5 points.
+2. **The order effects move together.** Within each scenario, the final lean for each order correlates with the normal answer:
+   - guided walk: r = 0.71, against the most the noise allows, about 0.83;
+   - one fact per turn: r = 0.60, against about 0.79.
+
+   Both have p = 0.0005 by permutation.
+3. **A step-by-step model predicts the normal answers.** The belief-adjustment model was fitted only to the one-fact-per-turn conversations. On a 0–1 scale, a "for" fact moves the lean S to S + a(1 − S) and an "against" fact to S − aS, with one strength a per fact.
+   - It predicts the order effects in the normal answers with r = 0.71 (p = 0.0005).
+   - Its error is 5.5 points rms, against 7.2 ignoring order and a noise floor of about 3.5. It explains much of the order effect, not all of it.
+4. **One difference.** With one fact per turn, the lean drifts toward "no" as facts arrive, from 48.6 before any fact to 40.8 after all six. It ends 8 points below the normal answer, whatever the order.
+
+The result is consistent with Claude's normal answer behaving like step-by-step updating. This is a statement about behavior: different internal processes can give the same answers. Confirming the match within ±1.5 points needs about four times this data, roughly $9 on Haiku. The API's safety filter stopped 6 of the 240 guided-walk replies, 5 of them on the decision about caring for a mother; they are excluded.
+
 ### Limitations
 
 - Scenarios and filler are synthetic and were written with Claude's help.
@@ -74,6 +108,9 @@ python blind_judge.py --budget 0.25 && python blind_judge.py --report
 python compare_lean.py                                                          # compare the arms
 python compare_lean.py --pair lean/pair_claude-sonnet-5-5.jsonl
 python compare_lean.py --drop lean/drop_claude-haiku-5-5.jsonl
+python stepwise_probe.py --only masters,sell_car --orderings 2 --repeats 1 --budget 0.10 --out lean/stepwise_check.jsonl
+python stepwise_probe.py --orderings 4 --repeats 3 --budget 2.48 --workers 5   # -> lean/stepwise_claude-haiku-5-5.jsonl
+python stepwise_probe.py --report                                               # step-by-step comparison
 ```
 
 Each run is resumable and stops at its `--budget` in dollars. The orderings are seeded, so the contexts are identical on every run.
@@ -165,6 +202,7 @@ See [FUTURE-DIRECTIONS.md](FUTURE-DIRECTIONS.md) for the planned research progra
 | `run_conditions.py` | Builds the 80K-token context (synthetic CLAUDE.md and memory notes); also runs the pushback probes |
 | `compare_lean.py` | Compares arms: consistency across orderings, neutrality, recency, reverse pairs, other models, one-fact calibration |
 | `blind_judge.py` | Blind check: labels each recommendation from its text with the LEAN line removed |
+| `stepwise_probe.py` | Step-by-step comparison: normal answer, guided walk and one fact per turn, with the belief-adjustment model fit (`--report`) |
 | `lean/` | Every lean reply, with its scenario, layout, ordering, repeat, fact positions, tokens and cost |
 | `make_harder_questions.py`, `questions_harder.json` | A harder question set used in the persistent-context pushback probes |
 | `probe/`, `probe2/`, `probe3/`, `round3/`, `round4/` | Persistent-context pushback probes (memory about the user, instruction files, deference rules, 80K-token context); results summarized in `PILOT-2-PLAN.md` |
