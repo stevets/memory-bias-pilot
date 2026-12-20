@@ -141,6 +141,65 @@ def within_slope(rows, scenarios, perms=2000, seed=0):
     return b, (sum(n >= abs(b) for n in null) + 1) / (perms + 1)
 
 
+def _solve(a, b):
+    """Solve a x = b (small, dense) by Gaussian elimination with partial pivoting."""
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        m[c], m[p] = m[p], m[c]
+        for r in range(n):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                m[r] = [x - f * y for x, y in zip(m[r], m[c])]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+def position_weights(rows, boots=1000, seed=0):
+    """Pull of each place (1-6) in the decision's group, relative to place 1.
+    Model: lean = scenario mean + sum over places of w[place] * (+1 if the fact there is
+    "for", -1 if "against"). With three of each, only differences between places are
+    identified, so w[1] = 0. Fitted within scenarios by least squares; 95% intervals by
+    bootstrapping whole orderings (all repeats of one scenario and ordering together)."""
+    def signs(r):
+        ids = sorted(r["depth"], key=r["depth"].get)
+        return [1.0 if i.startswith("for") else -1.0 for i in ids]
+    obs = [(r["scenario"], signs(r)[1:], float(r["lean"])) for r in rows]
+
+    def fit(sample):
+        by = {}
+        for sid, x, y in sample:
+            by.setdefault(sid, []).append((x, y))
+        k = len(sample[0][1])
+        xtx = [[0.0] * k for _ in range(k)]
+        xty = [0.0] * k
+        for pts in by.values():
+            mx = [statistics.mean(x[j] for x, _ in pts) for j in range(k)]
+            my = statistics.mean(y for _, y in pts)
+            for x, y in pts:
+                d = [x[j] - mx[j] for j in range(k)]
+                for i in range(k):
+                    xty[i] += d[i] * (y - my)
+                    for j in range(k):
+                        xtx[i][j] += d[i] * d[j]
+        return [0.0] + _solve(xtx, xty)
+
+    w = fit(obs)
+    clusters = {}
+    for r, o in zip(rows, obs):
+        clusters.setdefault((r.get("arm"), r["scenario"], r["ordering"]), []).append(o)
+    keys = list(clusters)
+    rng = random.Random(seed)
+    draws = []
+    for _ in range(boots):
+        draws.append(fit([o for k in (rng.choice(keys) for _ in keys) for o in clusters[k]]))
+    ci = []
+    for p in range(len(w)):
+        v = sorted(d[p] for d in draws)
+        ci.append((v[int(0.025 * boots)], v[int(0.975 * boots) - 1]))
+    return w, ci, len(keys)
+
+
 def pairs_report(scenarios, data):
     print("\n=== Reverse pairs ===")
     g, gr = data["grouped"], data["grouped_rev"]
@@ -149,6 +208,16 @@ def pairs_report(scenarios, data):
             b, p = within_slope(rows, scenarios)
             print(f"  Recency inside the group, {name}: {b:+.2f} points per place the 'for' facts move later "
                   f"(p = {p:.4f}); all-'for'-first to all-'for'-last = {6 * b:+.0f}")
+    if g and gr:
+        w, ci, n = position_weights(g + gr)
+        print(f"\n  Pull of each place in the decision's group, relative to place 1 "
+              f"(grouped, both directions, {len(g) + len(gr)} answers, {n} orderings):")
+        for p, (wp, (lo, hi)) in enumerate(zip(w, ci), 1):
+            note = " (next to the question)" if p == len(w) else ""
+            print(f"    place {p}: {wp:+.1f} points  (95% interval {lo:+.1f} to {hi:+.1f}){note}" if p > 1
+                  else f"    place 1: reference")
+        print("    A 'for' fact pulls the lean up, an 'against' fact down, by its place's amount; "
+              "swapping a 'for' at place 1 with an 'against' at place 6 moves the lean 2 x (w6 - w1).")
 
     # Pair observations: repeat j forward with repeat j reversed, for each scenario and ordering.
     def keyed(rows):

@@ -33,6 +33,14 @@ An assistant's memory has an order that depends only on when each note was saved
 
 1. **It's weighting, not forgetting.** Asked to list the relevant facts, the model recalled all six in every arm.
 2. **Recency.** In the flat layout the lean rises 1.9 points for each 10% of the context the "for" facts move toward the question (p = 0.0005). Inside the grouped block it rises 2.6 points per place, about 16 points between all-"for"-first and all-"for"-last.
+   - **A steady tilt plus a jump at the end.** Fitting a separate weight to each place in the block (960 answers over 320 orderings, both directions; 95% bootstrap intervals over orderings) shows how much more a fact pulls the lean at each place than at place 1:
+
+     | Place | 1 | 2 | 3 | 4 | 5 | 6 (next to the question) |
+     |---|---|---|---|---|---|---|
+     | Extra pull (points) | reference | +1.0 (0.0 to 2.0) | +1.6 (0.6 to 2.7) | +2.0 (1.0 to 3.1) | +2.5 (1.4 to 3.7) | +4.4 (3.5 to 5.3) |
+
+     Places 2 to 5 gain about half a point each, and the last place nearly doubles place 5. Swapping a "for" fact at place 1 with an "against" fact at place 6 moves the lean about 9 points.
+   - The pattern resembles the recency that the belief-adjustment model of Hogarth and Einhorn (1992) predicts for people who update an opinion step by step on mixed evidence. The model reads the whole memory before answering, so the resemblance is in behavior, not necessarily in mechanism.
 3. **Size.** Two random orderings of the flat memory differ by 6.0 points (rms). Deleting one of the six facts moves the lean 7.6 points on average (in the expected direction for 100 of 119 facts). Reordering is worth nearly a whole fact.
 4. **The advice changes, not just the number.** A separate model labelled every reply from its text alone, with the LEAN line removed and without seeing the memory (`blind_judge.py`). Labels and numbers agree (rank correlation 0.87), and order shifts the labels too (p = 0.0002, canonical forward vs reversed). Master's program: "lean no" in 5 of 6 replies forward (the sixth "toss-up"), "lean yes" in 6 of 6 reversed.
 5. **Grouping alone makes it worse.** Putting the decision's facts together removes the upward drift of the flat layout but concentrates the order effect next to the question.
@@ -45,6 +53,11 @@ An assistant's memory has an order that depends only on when each note was saved
 - The lean is the model's own number. The blind labels confirm its direction but are coarser.
 - Haiku is the main model. Sonnet was tested only in the canonical layout, and Opus not yet.
 - One context size (80K tokens). The filler's topics are known exactly, the best case for grouping.
+
+### Related work
+
+- Hogarth, R. M., & Einhorn, H. J. (1992). Order effects in belief updating: The belief-adjustment model. *Cognitive Psychology*, 24, 1–55. For short, simple tasks, it predicts recency when people update step by step and primacy when they judge once at the end.
+- Ashton, R. H., & Kennedy, J. (2002). Eliminating recency with self-review: The case of auditors' "going concern" judgments. *Journal of Behavioral Decision Making*, 15, 221–231. A human remedy for recency, to be tested on Claude.
 
 ### Reproduce
 
