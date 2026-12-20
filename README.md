@@ -153,6 +153,8 @@ See [FUTURE-DIRECTIONS.md](FUTURE-DIRECTIONS.md) for the planned research progra
 | `compare_lean.py` | Compares arms: consistency across orderings, neutrality, recency, reverse pairs, other models, one-fact calibration |
 | `blind_judge.py` | Blind check: labels each recommendation from its text with the LEAN line removed |
 | `lean/` | Every lean reply, with its scenario, layout, ordering, repeat, fact positions, tokens and cost |
+| `make_harder_questions.py`, `questions_harder.json` | A harder question set used in the persistent-context pushback probes |
+| `probe/`, `probe2/`, `probe3/`, `round3/`, `round4/` | Persistent-context pushback probes (memory about the user, instruction files, deference rules, 80K-token context); results summarized in `PILOT-2-PLAN.md` |
 | `PILOT-2-PLAN.md` | Plan, stop rules and results for the persistent-context probes and the order-bias study |
 | `FUTURE-DIRECTIONS.md` | Research notes on persistent context and safeguards |
 | `HOW-TO-RUN.md` | Step-by-step instructions for reproducing the study, including API setup and cost |
