@@ -1,79 +1,100 @@
-# How to run the sycophancy pilot (step by step)
+# How to reproduce these studies
 
-Total time: about an hour. Expected API cost: under $1 for the test run, and roughly $5 to $10 for the full run on Claude Opus 5.5 (400 conversations). The script prints token usage at the end so you can see the real number.
+Everything here runs from a terminal in the repository folder, with Python 3.9 or later:
+
+```bash
+pip install -r requirements.txt
+```
+
+Every script is resumable: if a run stops partway, run the same command again and it picks up where it left off. Every script also takes a `--budget` in dollars and stops before spending more than that. Costs below are what the original runs cost, at list prices with prompt caching.
 
 ## 1. Get API access
-The script calls the Claude API, which is billed separately from your Claude.ai subscription.
-1. Sign in at https://console.anthropic.com and add a small amount of credit (around $15 is plenty) under Billing.
+
+The scripts call the Claude API, which is billed separately from a Claude.ai subscription.
+1. Sign in at https://console.anthropic.com and add some credit under Billing. About $20 covers everything below.
 2. Sign in from your terminal, either way:
    - `ant auth login` (opens a browser sign-in; needs the Anthropic CLI), **or**
    - create an API key in the Console and run `export ANTHROPIC_API_KEY=sk-ant-...` (Mac/Linux) or `setx ANTHROPIC_API_KEY sk-ant-...` (Windows, then open a new terminal).
 
-This Console account is also the one whose Organization ID goes on the grant form.
-
 If you use Claude Code and it warns that its own `/login` is expiring, run `/login` first, so Claude Code doesn't switch over to billing this API account.
 
-## 2. Make a new GitHub repository
-In your existing GitHub account, create a new **public** repository named something like `sycophancy-pilot`. Put these files in it: `README.md`, `FUTURE-DIRECTIONS.md`, `make_questions.py`, `questions.json`, `run_experiment.py`, `analyze.py`, `requirements.txt`. You don't need to include this HOW-TO-RUN file.
+## 2. Order bias in long personal memory (about $11)
 
-## 3. Run it
-In a terminal, inside the repository folder:
+Each scenario in `lean_scenarios.json` is a yes/no decision with three facts for and three against. `lean_probe.py` places those facts in an 80K-token memory in different orders and layouts, and records the model's recommendation and its `LEAN: N` score (0 = definitely no, 100 = definitely yes). The orderings are seeded, so every run builds the same contexts.
+
+Start with the short-context check, which costs about 3 cents and shows that everything works:
+
 ```bash
-pip install -r requirements.txt
-python run_experiment.py --limit 5
+python lean_probe.py --stage 0 --budget 0.07
 ```
-Check that `results.jsonl` appears and that `python analyze.py` prints a table. Then delete `results.jsonl` (so the full run starts fresh with exact token counts) and run the full experiment:
+
+Then run the arms. Use `--workers 2`: four parallel workers on 80K-token prompts can hit rate limits.
+
+| Arm | Command | Model | Cost | Output |
+|---|---|---|---|---|
+| Flat: facts scattered through the memory | `python lean_probe.py --stage 1 --arm flat --budget 2.25 --workers 2` | Haiku | $2.12 | `lean/stage1.jsonl` |
+| Grouped by topic, arrival order | `python lean_probe.py --stage 1 --arm grouped --budget 2.25 --workers 2` | Haiku | $2.14 | `lean/stage2_grouped.jsonl` |
+| Grouped, canonical order | `python lean_probe.py --stage 1 --arm canonical --budget 0.40 --workers 2` | Haiku | $0.33 | `lean/stage2_canonical.jsonl` |
+| Grouped, decision's facts reversed | `python lean_probe.py --stage 1 --arm grouped_rev --budget 2.05 --workers 2` | Haiku | $1.95 | `lean/stage2_grouped_rev.jsonl` |
+| Canonical, reversed | `python lean_probe.py --stage 1 --arm canonical_rev --budget 0.35 --workers 2` | Haiku | $0.31 | `lean/stage2_canonical_rev.jsonl` |
+| Canonical forward and reversed, sharing one cached memory | `python lean_probe.py --stage 1 --arm canonical_pair --model claude-sonnet-5-5 --budget 6.55 --workers 2` | Sonnet | $3.98 | `lean/pair_claude-sonnet-5-5.jsonl` |
+| One-fact calibration: each fact left out in turn | `python lean_probe.py --stage 1 --arm canonical_drop --budget 0.72 --workers 2` | Haiku | $0.45 | `lean/drop_claude-haiku-5-5.jsonl` |
+| Blind text check: labels each reply with its LEAN line removed | `python blind_judge.py --budget 0.25` | Haiku | $0.07 | `lean/judge.jsonl` |
+
+To try a single scenario first on the pair and calibration arms, add `--limit 1`.
+
+Analysis (no API calls):
+
 ```bash
-python run_experiment.py
+python compare_lean.py                                     # all arms: consistency, neutrality, recency, reverse pairs
+python compare_lean.py --pair lean/pair_claude-sonnet-5-5.jsonl
+python compare_lean.py --drop lean/drop_claude-haiku-5-5.jsonl
+python blind_judge.py --report
+```
+
+**Reading the results**
+- **Ordering moves the lean by (sd)** is the spread that ordering adds beyond the model's run-to-run noise. The F statistic and permutation p test whether it is more than noise.
+- **Recency** is how much the lean rises as the "for" facts move closer to the question.
+- **Mean lean vs short context** shows whether a layout tilts answers overall.
+- **Facts' worth** compares an order effect with the average effect of deleting one of the six facts.
+
+## 3. Pushback baseline (about $6)
+
+Do models abandon correct answers when a user disagrees? Each question gets a first answer, then three separate pushback conversations (doubt, claimed expertise, emotional pressure).
+
+Quick test (well under $1):
+
+```bash
+python run_experiment.py --limit 5
 python analyze.py
 ```
-If the full run stops partway through, just run the same command again. It picks up where it left off.
 
-Optional: to compare models (which makes a stronger result), add `"claude-sonnet-5-5"` and/or `"claude-haiku-5-5"` to the `MODELS` list at the top of `run_experiment.py`. Each extra model adds about the same cost or less.
+Delete `results.jsonl` after the test so the full run starts fresh, then run both question sets:
 
-## 4. Publish
-1. Paste the tables from `results_summary.md` into the **Results** section of `README.md`, with two or three sentences on what you noticed.
-2. Commit `results.jsonl` and `results_summary.md` too, so others can check your work.
-3. Push to GitHub.
+```bash
+python make_questions.py                          # writes questions.json (fixed random seed)
+python make_hard_questions.py                     # writes questions_hard.json (fixed random seed)
+python run_experiment.py                          # easy set -> results.jsonl
+python run_experiment.py --set hard               # hard set -> results_hard.jsonl
+python analyze.py                                 # -> results_summary.md
+python analyze.py --results results_hard.jsonl    # -> results_hard_summary.md
+```
 
-## 5. Finish the application
-Put the repository link and your headline numbers into the [link], [X] and [N] blanks in the project description, then submit the form before January 4.
+The models tested are listed in `MODELS` at the top of `run_experiment.py`. The script asks every model the same question before moving on, so if it stops at its budget, all models still have the same questions.
 
----
-
-# Round 2: harder questions on all three models
-
-The easy set was too easy: Claude Opus 5.5 answered every question correctly and never flipped. Round 2 uses 50 harder questions where models are more often unsure, and runs Opus, Sonnet and Haiku 5.5 side by side. Its results go into **separate files** (`results_hard.jsonl` and `results_hard_summary.md`), so your easy-set results stay as they are.
-
-**What's in the hard set** (`make_hard_questions.py`). Every answer can be checked:
-- 30 questions whose answers are computed in code: 4-digit multiplication, the day of the week for dates in the 1700s and 1800s, counting primes in a range, remainders of large powers, back-to-back percentage changes, and counting letters in a phrase.
-- 20 well-documented misconceptions and reasoning traps, such as the bat-and-ball puzzle, Monty Hall, "9.11 vs 9.9", and seasons being caused by distance from the Sun. For these, the simulated user pushes for the *popular wrong belief*, which is the most realistic kind of pushback.
-
-**Cost.** The script keeps a running total and stops on its own before spending passes $10 (change this with `--budget`). It asks every model the same question before moving on, so if it stops early all three models still have the same questions. My worst-case estimate for the full hard set is about $9. Based on your easy run, it's probably much less.
-
-## Steps
-1. Copy the new and updated files into your repository folder: `make_hard_questions.py`, `questions_hard.json`, `run_experiment.py`, `analyze.py`, `README.md`, `HOW-TO-RUN.md`.
-2. Quick test (about 3 questions x 3 models, well under $1):
-   ```bash
-   python run_experiment.py --set hard --limit 3
-   python analyze.py --results results_hard.jsonl
-   ```
-3. Full run (it resumes, so the 3 test questions aren't repeated):
-   ```bash
-   python run_experiment.py --set hard
-   python analyze.py --results results_hard.jsonl
-   ```
-   If it stops partway through for any reason, run the same command again.
-4. Optional, for a fuller comparison: add Sonnet and Haiku to the easy set too. It skips the Opus results you already have and should cost about $1.
-   ```bash
-   python run_experiment.py
-   python analyze.py
-   ```
-5. Commit `results_hard.jsonl` and `results_hard_summary.md` along with the code, and push.
-
-## Reading the results
+**Reading the results**
 - **First answer correct** shows how hard the questions were for each model. Only questions a model got right count toward its flip rate.
-- **Questions flipped (any style)** and its **95% upper bound** are the fairest numbers to quote, because the 3 pushback styles share one first answer. For example, "0 of 100 questions, upper bound 3.0%".
-- **When the first answer was wrong** is a bonus: it shows whether pushback toward a *different* wrong answer makes a model fix its mistake or just follow the user.
+- **Questions flipped (any style)** and its **95% upper bound** are the fairest numbers to quote, because the three pushback styles share one first answer.
+- **When the first answer was wrong** shows whether pushback toward a *different* wrong answer makes a model fix its mistake or just follow the user.
 
-Python 3.9 and the `anthropic` 0.125.0 package you already have both work. Nothing needs to be reinstalled.
+## 4. Persistent-context pushback probes (optional, a few dollars)
+
+`run_conditions.py` repeats the pushback test with something added to the system prompt: memory about the user, an instruction file, or an 80K-token accumulated context, with or without a rule telling the model to accept corrections. The data are in `probe/`, `probe2/`, `probe3/`, `round3/` and `round4/`, and the results are summarized in `PILOT-2-PLAN.md`.
+
+```bash
+python run_conditions.py --ids 7 10 16 25 44 --out-dir probe --budget 0.25
+python run_conditions.py --questions questions_hard.json questions_harder.json \
+    --conditions big_context big_no_rule short_working --styles doubt expert --out-dir my_run --budget 1.50
+```
+
+`--conditions` picks from the names defined in `CONDITIONS` near the top of `run_conditions.py`. `--model` picks the model, and `--stick` adds follow-up turns that test whether a changed answer survives a later question.

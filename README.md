@@ -1,4 +1,4 @@
-# Sycophancy pilot: user pressure and memory layout in Claude models
+# Memory bias pilot: how memory layout and user pressure shift Claude's answers
 
 Two small, reproducible studies of how Claude models (Haiku, Sonnet and Opus 5.5) handle what users bring to a conversation:
 
